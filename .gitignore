@@ -7,3 +7,5 @@
 /ebin/
 .dialyzer.plt
 _build/
+deps
+doc
