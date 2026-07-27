@@ -1,0 +1,174 @@
+defmodule ExRingRing.Infrastructure.HashRing.Dynamic do
+  @moduledoc """
+  Dynamic hash ring implementation using balanced tree (gb_trees).
+
+  Optimized for write-heavy workloads. Adding/removing nodes is O(log N)
+  but finding nodes is slightly slower than static implementation.
+  """
+  @behaviour ExRingRing.Domain.Services.HashRing
+
+  alias ExRingRing.Domain.Entities.Node
+  alias ExRingRing.Domain.ValueObjects.{HashConfig, VirtualNode}
+  alias ExRingRing.Infrastructure.HashRing.Base
+
+  @type state :: %{
+          vnodes: :gb_trees.tree(),
+          base: Base.state()
+        }
+
+  @doc """
+  Creates a new dynamic hash ring.
+  """
+  @spec make([Node.t()], HashConfig.t()) :: state()
+  def make(nodes, config) do
+    base = Base.make_base_state(config)
+    vnodes = :gb_trees.empty()
+
+    state = %{vnodes: vnodes, base: base}
+    Enum.reduce(nodes, state, &add_node/2)
+  end
+
+  @doc """
+  Adds nodes to the ring.
+  """
+  @spec add_nodes([Node.t()], state()) :: state()
+  def add_nodes(nodes, state) do
+    Enum.reduce(nodes, state, &add_node/2)
+  end
+
+  @doc """
+  Removes nodes from the ring.
+  """
+  @spec remove_nodes([atom() | binary() | integer()], state()) :: state()
+  def remove_nodes(keys, state) do
+    Enum.reduce(keys, state, &remove_node/2)
+  end
+
+  @doc """
+  Gets all nodes.
+  """
+  @spec get_nodes(state()) :: %{term() => Node.t()}
+  def get_nodes(state), do: Base.get_nodes(state.base)
+
+  @doc """
+  Folds over nodes starting from item's position.
+  """
+  @spec fold(fun(), term(), term(), state()) :: term()
+  def fold(fun, item, acc, state) do
+    base = state.base
+    vnodes = state.vnodes
+
+    node_count = Base.get_non_phantom_node_count(base)
+
+    if node_count == 0 do
+      acc
+    else
+      item_hash = Base.hash(item, base)
+      start_pos = find_start_position(item_hash, vnodes)
+
+      fold_successor_nodes(node_count, start_pos, vnodes, fun, acc, :gb_sets.empty())
+    end
+  end
+
+  @doc """
+  Gets non-phantom node count.
+  """
+  @spec get_non_phantom_node_count(state()) :: non_neg_integer()
+  def get_non_phantom_node_count(state), do: Base.get_non_phantom_node_count(state.base)
+
+  @doc """
+  Hashes an item.
+  """
+  @spec hash(term(), state()) :: non_neg_integer()
+  def hash(item, state), do: Base.hash(item, state.base)
+
+  # Private functions
+
+  defp add_node(node, state) do
+    base = state.base
+    vnodes = state.vnodes
+
+    existing = Map.get(base.nodes, Node.get_key(node))
+    vnode_count = Base.calc_virtual_node_count(node, base)
+
+    vnodes =
+      case existing do
+        nil ->
+          Base.create_virtual_nodes(node, 0, vnode_count, base)
+          |> Enum.reduce(vnodes, fn vnode, acc ->
+            key = vnode_to_key(vnode)
+            :gb_trees.insert(key, vnode, acc)
+          end)
+
+        old_node ->
+          old_count = Base.calc_virtual_node_count(old_node, base)
+
+          if old_count <= vnode_count do
+            Base.create_virtual_nodes(node, old_count, vnode_count, base)
+            |> Enum.reduce(vnodes, fn vnode, acc ->
+              key = vnode_to_key(vnode)
+              :gb_trees.insert(key, vnode, acc)
+            end)
+          else
+            remove_virtual_nodes(Node.get_key(node), vnodes, vnode_count, base)
+          end
+      end
+
+    base = Base.add_node(node, base)
+    %{state | vnodes: vnodes, base: base}
+  end
+
+  defp remove_node(key, state) do
+    vnodes = remove_virtual_nodes(key, state.vnodes, 0, state.base)
+    base = Base.remove_node(key, state.base)
+    %{state | vnodes: vnodes, base: base}
+  end
+
+  defp find_start_position(item_hash, vnodes) do
+    key = {item_hash, -1, nil}
+    :gb_trees.iterator_from(key, vnodes)
+  end
+
+  defp fold_successor_nodes(0, _pos, _vnodes, _fun, acc, _seen), do: acc
+
+  defp fold_successor_nodes(count, pos, vnodes, fun, acc, seen) do
+    case :gb_trees.next(pos) do
+      :none ->
+        head = :gb_trees.iterator(vnodes)
+        fold_successor_nodes(count, head, vnodes, fun, acc, seen)
+
+      {_, vnode, next} ->
+        node = VirtualNode.get_node(vnode)
+
+        if :gb_sets.is_member(node, seen) do
+          fold_successor_nodes(count, next, vnodes, fun, acc, seen)
+        else
+          case fun.(node, acc) do
+            {false, acc2} ->
+              acc2
+
+            {true, acc2} ->
+              fold_successor_nodes(count - 1, next, vnodes, fun, acc2, :gb_sets.add(node, seen))
+          end
+        end
+    end
+  end
+
+  defp remove_virtual_nodes(key, vnodes, seq, base) do
+    hash = Base.hash({seq, key}, base)
+    vnode_key = {hash, seq, key}
+
+    case :gb_trees.lookup(vnode_key, vnodes) do
+      :none ->
+        vnodes
+
+      {:value, _} ->
+        remove_virtual_nodes(key, :gb_trees.delete(vnode_key, vnodes), seq + 1, base)
+    end
+  end
+
+  defp vnode_to_key(vnode) do
+    {VirtualNode.get_hash(vnode), VirtualNode.get_sequence(vnode),
+     VirtualNode.get_node_key(vnode)}
+  end
+end

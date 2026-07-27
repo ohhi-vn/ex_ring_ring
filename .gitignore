@@ -1,0 +1,9 @@
+*~
+*.beam
+/.*/
+!.github/
+/doc/*
+!/doc/*.md
+/ebin/
+.dialyzer.plt
+_build/

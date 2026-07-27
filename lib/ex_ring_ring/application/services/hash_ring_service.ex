@@ -1,0 +1,106 @@
+defmodule ExRingRing.Application.Services.HashRingService do
+  @moduledoc """
+  Application service for hash ring operations.
+
+  This is the main entry point for the application layer.
+  """
+  alias ExRingRing.Application.UseCases.{
+    CreateRing,
+    AddNodes,
+    RemoveNodes,
+    FindNode,
+    CollectNodes
+  }
+
+  alias ExRingRing.Domain.Entities.{Node, Ring}
+
+  @doc """
+  Creates a new hash ring.
+  """
+  @spec create_ring([Node.t()], keyword()) :: Ring.t()
+  def create_ring(nodes, opts \\ []) do
+    CreateRing.call(nodes, opts)
+  end
+
+  @doc """
+  Creates a new hash ring from keys.
+  """
+  @spec create_ring_from_keys([atom() | binary() | integer()], keyword()) :: Ring.t()
+  def create_ring_from_keys(keys, opts \\ []) do
+    CreateRing.call_from_keys(keys, opts)
+  end
+
+  @doc """
+  Adds nodes to the ring.
+  """
+  @spec add_nodes(Ring.t(), [Node.t()]) :: Ring.t()
+  def add_nodes(ring, nodes) do
+    AddNodes.execute(ring, nodes)
+  end
+
+  @doc """
+  Adds a single node to the ring.
+  """
+  @spec add_node(Ring.t(), Node.t()) :: Ring.t()
+  def add_node(ring, node) do
+    AddNodes.execute(ring, node)
+  end
+
+  @doc """
+  Removes nodes from the ring.
+  """
+  @spec remove_nodes(Ring.t(), [atom() | binary() | integer()]) :: Ring.t()
+  def remove_nodes(ring, keys) do
+    RemoveNodes.execute(ring, keys)
+  end
+
+  @doc """
+  Removes a single node from the ring.
+  """
+  @spec remove_node(Ring.t(), atom() | binary() | integer()) :: Ring.t()
+  def remove_node(ring, key) do
+    RemoveNodes.execute(ring, key)
+  end
+
+  @doc """
+  Finds the node responsible for an item.
+  """
+  @spec find_node(Ring.t(), term()) :: {:ok, Node.t()} | :error
+  def find_node(ring, item) do
+    FindNode.execute(ring, item)
+  end
+
+  @doc """
+  Collects N nodes for an item (for replication).
+  """
+  @spec collect_nodes(Ring.t(), term(), non_neg_integer()) :: [Node.t()]
+  def collect_nodes(ring, item, count) do
+    CollectNodes.execute(ring, item, count)
+  end
+
+  @doc """
+  Gets all nodes in the ring.
+  """
+  @spec get_nodes(Ring.t()) :: [Node.t()]
+  def get_nodes(ring) do
+    impl = Ring.get_implementation(ring)
+    state = Ring.get_state(ring)
+    Map.values(impl.get_nodes(state))
+  end
+
+  @doc """
+  Gets the node count.
+  """
+  @spec get_node_count(Ring.t()) :: non_neg_integer()
+  def get_node_count(ring) do
+    length(get_nodes(ring))
+  end
+
+  @doc """
+  Checks if ring is empty.
+  """
+  @spec empty?(Ring.t()) :: boolean()
+  def empty?(ring) do
+    get_node_count(ring) == 0
+  end
+end
