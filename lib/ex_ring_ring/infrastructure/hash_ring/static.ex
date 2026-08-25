@@ -3,7 +3,7 @@ defmodule ExRingRing.Infrastructure.HashRing.Static do
   Static hash ring implementation using sorted array (tuple).
 
   Optimized for read-heavy workloads. Adding/removing nodes requires O(N log N) time
-  but finding nodes is very fast O(log N).
+  but finding nodes is a guaranteed O(log N) lower-bound binary search.
   """
   @behaviour ExRingRing.Domain.Services.HashRing
 
@@ -69,13 +69,10 @@ defmodule ExRingRing.Infrastructure.HashRing.Static do
     if node_count == 0 do
       acc
     else
-      hash_mask = Base.get_hash_mask(base)
       item_hash = Base.hash(item, base)
+      start_pos = find_start_position(item_hash, vnodes)
 
-      partition_size = max(1, div(hash_mask + 1, tuple_size(vnodes)))
-      start_pos = find_start_position(item_hash, partition_size, vnodes)
-
-      fold_successor_nodes(node_count, start_pos, vnodes, fun, acc, MapSet.new())
+      fold_successor_nodes(node_count, start_pos, vnodes, fun, acc, %{})
     end
   end
 
@@ -112,34 +109,23 @@ defmodule ExRingRing.Infrastructure.HashRing.Static do
     |> List.to_tuple()
   end
 
-  defp find_start_position(item_hash, partition_size, vnodes) do
-    find_start_position(
-      item_hash,
-      partition_size,
-      vnodes,
-      1,
-      div(item_hash, partition_size) + 1,
-      tuple_size(vnodes) + 1
-    )
+  # Lower-bound binary search: returns the 1-based position of the first virtual
+  # node whose hash is >= item_hash, or tuple_size + 1 when all hashes are lower
+  # (the fold wraps around to the head of the ring). This matches the Dynamic
+  # implementation's `iterator_from` semantics exactly.
+  defp find_start_position(item_hash, vnodes) do
+    find_start_position(item_hash, vnodes, 1, tuple_size(vnodes))
   end
 
-  defp find_start_position(_item_hash, _partition_size, _vnodes, pos, _, pos), do: pos
+  defp find_start_position(_item_hash, _vnodes, low, high) when low > high, do: low
 
-  defp find_start_position(item_hash, partition_size, vnodes, start, current, end_pos) do
-    current = min(max(start, current), end_pos - 1)
-    vnode = elem(vnodes, current - 1)
+  defp find_start_position(item_hash, vnodes, low, high) do
+    mid = div(low + high, 2)
 
-    if vnode.hash == item_hash do
-      current
+    if elem(vnodes, mid - 1).hash < item_hash do
+      find_start_position(item_hash, vnodes, mid + 1, high)
     else
-      delta = item_hash - vnode.hash
-      next = current + div(delta, partition_size)
-
-      if delta > 0 do
-        find_start_position(item_hash, partition_size, vnodes, current + 1, next + 1, end_pos)
-      else
-        find_start_position(item_hash, partition_size, vnodes, start, next - 1, current)
-      end
+      find_start_position(item_hash, vnodes, low, mid - 1)
     end
   end
 
@@ -151,16 +137,17 @@ defmodule ExRingRing.Infrastructure.HashRing.Static do
 
   defp fold_successor_nodes(count, pos, vnodes, fun, acc, seen) do
     vnode = elem(vnodes, pos - 1)
+    node = vnode.node
 
-    if MapSet.member?(seen, vnode.node) do
+    if is_map_key(seen, node) do
       fold_successor_nodes(count, pos + 1, vnodes, fun, acc, seen)
     else
-      case fun.(vnode.node, acc) do
+      case fun.(node, acc) do
         {false, acc2} ->
           acc2
 
         {true, acc2} ->
-          fold_successor_nodes(count - 1, pos + 1, vnodes, fun, acc2, MapSet.put(seen, vnode.node))
+          fold_successor_nodes(count - 1, pos + 1, vnodes, fun, acc2, Map.put(seen, node, true))
       end
     end
   end

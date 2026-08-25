@@ -86,36 +86,36 @@ defmodule ExRingRing.Infrastructure.HashRing.Dynamic do
 
   defp add_node(node, state) do
     base = state.base
-    vnodes = state.vnodes
-
     existing = Map.get(base.nodes, Node.get_key(node))
     vnode_count = Base.calc_virtual_node_count(node, base)
 
-    vnodes =
-      case existing do
-        nil ->
-          Base.create_virtual_nodes(node, 0, vnode_count, base)
-          |> Enum.reduce(vnodes, fn vnode, acc ->
-            key = vnode_to_key(vnode)
-            :gb_trees.insert(key, vnode, acc)
-          end)
-
-        old_node ->
-          old_count = Base.calc_virtual_node_count(old_node, base)
-
-          if old_count <= vnode_count do
-            Base.create_virtual_nodes(node, old_count, vnode_count, base)
-            |> Enum.reduce(vnodes, fn vnode, acc ->
-              key = vnode_to_key(vnode)
-              :gb_trees.insert(key, vnode, acc)
-            end)
-          else
-            remove_virtual_nodes(Node.get_key(node), vnodes, vnode_count, base)
-          end
-      end
-
+    vnodes = update_vnodes(node, existing, vnode_count, state.vnodes, base)
     base = Base.add_node(node, base)
     %{state | vnodes: vnodes, base: base}
+  end
+
+  defp update_vnodes(node, nil, vnode_count, vnodes, base) do
+    node
+    |> Base.create_virtual_nodes(0, vnode_count, base)
+    |> insert_vnodes(vnodes)
+  end
+
+  defp update_vnodes(node, old_node, vnode_count, vnodes, base) do
+    old_count = Base.calc_virtual_node_count(old_node, base)
+
+    if old_count <= vnode_count do
+      node
+      |> Base.create_virtual_nodes(old_count, vnode_count, base)
+      |> insert_vnodes(vnodes)
+    else
+      remove_virtual_nodes(Node.get_key(node), vnodes, vnode_count, base)
+    end
+  end
+
+  defp insert_vnodes(new_vnodes, vnodes) do
+    Enum.reduce(new_vnodes, vnodes, fn vnode, acc ->
+      :gb_trees.insert(vnode_to_key(vnode), vnode, acc)
+    end)
   end
 
   defp remove_node(key, state) do
@@ -138,19 +138,27 @@ defmodule ExRingRing.Infrastructure.HashRing.Dynamic do
         fold_successor_nodes(count, head, vnodes, fun, acc, seen)
 
       {_, vnode, next} ->
-        node = VirtualNode.get_node(vnode)
+        visit_vnode(count, next, vnode, vnodes, fun, acc, seen)
+    end
+  end
 
-        if :gb_sets.is_member(node, seen) do
-          fold_successor_nodes(count, next, vnodes, fun, acc, seen)
-        else
-          case fun.(node, acc) do
-            {false, acc2} ->
-              acc2
+  defp visit_vnode(count, next, vnode, vnodes, fun, acc, seen) do
+    node = VirtualNode.get_node(vnode)
 
-            {true, acc2} ->
-              fold_successor_nodes(count - 1, next, vnodes, fun, acc2, :gb_sets.add(node, seen))
-          end
-        end
+    if :gb_sets.is_member(node, seen) do
+      fold_successor_nodes(count, next, vnodes, fun, acc, seen)
+    else
+      apply_fun(count, next, node, vnodes, fun, acc, seen)
+    end
+  end
+
+  defp apply_fun(count, next, node, vnodes, fun, acc, seen) do
+    case fun.(node, acc) do
+      {false, acc2} ->
+        acc2
+
+      {true, acc2} ->
+        fold_successor_nodes(count - 1, next, vnodes, fun, acc2, :gb_sets.add(node, seen))
     end
   end
 

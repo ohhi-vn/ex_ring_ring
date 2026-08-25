@@ -4,6 +4,16 @@ defmodule ExRingRing do
 
   This module provides the main public API for creating and manipulating consistent hash rings.
 
+  Rings are immutable values: they can be shared across processes and read
+  concurrently without locks. Every modification returns a new ring.
+
+  ## Error handling
+
+  Invalid configuration fails fast with `ArgumentError` (unknown algorithm or
+  implementation, non-positive counts, non-`%Node{}` terms). Lookups never raise:
+  `find_node/2` returns `:error` and `collect_nodes/3` returns `[]` for empty or
+  all-phantom rings.
+
   ## Example
 
       # Create nodes
@@ -38,6 +48,9 @@ defmodule ExRingRing do
   - `:hash_algorithm` - Hash algorithm: `:md5`, `:sha`, `:sha256`, `:crc32`, `:phash2` (default: `:md5`)
   - `:implementation` - Ring implementation: `:static` (fast reads) or `:dynamic` (fast writes) (default: `:static`)
 
+  Raises `ArgumentError` for invalid options or when a list element is not a
+  `%ExRingRing.Domain.Entities.Node{}` struct.
+
   ## Examples
 
       iex> nodes = ExRingRing.list_to_nodes([:a, :b, :c])
@@ -49,7 +62,7 @@ defmodule ExRingRing do
       iex> ExRingRing.is_ring(ring)
       true
   """
-  @spec make([Node.t() | term()], keyword()) :: Ring.t()
+  @spec make([Node.t()], keyword()) :: Ring.t()
   def make(nodes, opts \\ []) do
     HashRingService.create_ring(nodes, opts)
   end
@@ -125,6 +138,14 @@ defmodule ExRingRing do
   end
 
   @doc """
+  Checks if the ring has no nodes.
+  """
+  @spec empty?(Ring.t()) :: boolean()
+  def empty?(ring) do
+    HashRingService.empty?(ring)
+  end
+
+  @doc """
   Finds the node responsible for the given item.
 
   Returns `{:ok, node}` or `:error` if the ring is empty.
@@ -168,5 +189,4 @@ defmodule ExRingRing do
       key -> Node.make(key)
     end)
   end
-
 end

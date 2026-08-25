@@ -5,11 +5,11 @@ defmodule ExRingRing.Application.Services.HashRingService do
   This is the main entry point for the application layer.
   """
   alias ExRingRing.Application.UseCases.{
-    CreateRing,
     AddNodes,
-    RemoveNodes,
+    CollectNodes,
+    CreateRing,
     FindNode,
-    CollectNodes
+    RemoveNodes
   }
 
   alias ExRingRing.Domain.Entities.{Node, Ring}
@@ -25,7 +25,7 @@ defmodule ExRingRing.Application.Services.HashRingService do
   @doc """
   Creates a new hash ring from keys.
   """
-  @spec create_ring_from_keys([atom() | binary() | integer()], keyword()) :: Ring.t()
+  @spec create_ring_from_keys([term()], keyword()) :: Ring.t()
   def create_ring_from_keys(keys, opts \\ []) do
     CreateRing.call_from_keys(keys, opts)
   end
@@ -49,7 +49,7 @@ defmodule ExRingRing.Application.Services.HashRingService do
   @doc """
   Removes nodes from the ring.
   """
-  @spec remove_nodes(Ring.t(), [atom() | binary() | integer()]) :: Ring.t()
+  @spec remove_nodes(Ring.t(), [term()]) :: Ring.t()
   def remove_nodes(ring, keys) do
     RemoveNodes.execute(ring, keys)
   end
@@ -57,7 +57,7 @@ defmodule ExRingRing.Application.Services.HashRingService do
   @doc """
   Removes a single node from the ring.
   """
-  @spec remove_node(Ring.t(), atom() | binary() | integer()) :: Ring.t()
+  @spec remove_node(Ring.t(), term()) :: Ring.t()
   def remove_node(ring, key) do
     RemoveNodes.execute(ring, key)
   end
@@ -89,11 +89,12 @@ defmodule ExRingRing.Application.Services.HashRingService do
   end
 
   @doc """
-  Gets the node count.
+  Gets the node count (including phantom nodes).
   """
   @spec get_node_count(Ring.t()) :: non_neg_integer()
   def get_node_count(ring) do
-    length(get_nodes(ring))
+    impl = Ring.get_implementation(ring)
+    map_size(impl.get_nodes(Ring.get_state(ring)))
   end
 
   @doc """

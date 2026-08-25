@@ -20,6 +20,9 @@ defmodule ExRingRing.Infrastructure.HashRing.Base do
   @doc """
   Creates base state from hash config.
   """
+  # The returned map always starts as the empty/zero-valued shape of `state()`,
+  # so Dialyzer's success typing is narrower than the declared spec by design.
+  @dialyzer {:nowarn_function, make_base_state: 1}
   @spec make_base_state(HashConfig.t()) :: state()
   def make_base_state(config) do
     %{
@@ -61,31 +64,41 @@ defmodule ExRingRing.Infrastructure.HashRing.Base do
 
   @doc """
   Calculates virtual node count for a node.
+
+  Delegates to `HashConfig.calc_virtual_node_count/2`: positive weights yield at
+  least one virtual node, zero weights (phantom nodes) yield none.
   """
   @spec calc_virtual_node_count(Node.t(), state()) :: non_neg_integer()
   def calc_virtual_node_count(node, %{virtual_node_count: base_count}) do
-    round(base_count * Node.get_weight(node))
+    HashConfig.calc_virtual_node_count(base_count, Node.get_weight(node))
   end
 
   @doc """
-  Adds a node to base state.
+  Adds a node to base state, replacing any existing node with the same key.
   """
   @spec add_node(Node.t(), state()) :: state()
   def add_node(node, state) do
     key = Node.get_key(node)
-    nodes = Map.put(state.nodes, key, node)
-    phantom_score = phantom_score({:ok, node}) - phantom_score(Map.fetch(state.nodes, key))
-    %{state | nodes: nodes, phantom_count: state.phantom_count + phantom_score}
+    {replaced, nodes} = Map.pop(state.nodes, key)
+
+    phantom_count =
+      state.phantom_count - phantom_score(replaced) + phantom_score(node)
+
+    %{state | nodes: Map.put(nodes, key, node), phantom_count: phantom_count}
   end
 
   @doc """
-  Removes a node from base state.
+  Removes a node from base state. Removing an absent key is a no-op.
   """
   @spec remove_node(atom() | binary() | integer(), state()) :: state()
   def remove_node(key, state) do
-    nodes = Map.delete(state.nodes, key)
-    phantom_score = phantom_score(Map.fetch(state.nodes, key))
-    %{state | nodes: nodes, phantom_count: state.phantom_count - phantom_score}
+    case Map.pop(state.nodes, key) do
+      {nil, _nodes} ->
+        state
+
+      {removed, nodes} ->
+        %{state | nodes: nodes, phantom_count: state.phantom_count - phantom_score(removed)}
+    end
   end
 
   @doc """
@@ -107,10 +120,10 @@ defmodule ExRingRing.Infrastructure.HashRing.Base do
     []
   end
 
-  @spec phantom_score({:ok, Node.t()} | :error) :: 0 | 1
-  defp phantom_score(:error), do: 0
+  @spec phantom_score(Node.t() | nil) :: 0 | 1
+  defp phantom_score(nil), do: 0
 
-  defp phantom_score({:ok, node}) do
+  defp phantom_score(%Node{} = node) do
     if Node.get_weight(node) > 0, do: 0, else: 1
   end
 end

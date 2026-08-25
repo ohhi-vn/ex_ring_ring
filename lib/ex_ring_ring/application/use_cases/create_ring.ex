@@ -4,15 +4,19 @@ defmodule ExRingRing.Application.UseCases.CreateRing do
   """
   alias ExRingRing.Domain.Entities.{Node, Ring}
   alias ExRingRing.Domain.ValueObjects.HashConfig
-  alias ExRingRing.Infrastructure.HashRing.{Static, Dynamic}
+  alias ExRingRing.Infrastructure.HashRing.{Dynamic, Static}
 
   @doc """
   Creates a new hash ring with the given nodes and options.
+
+  Raises `ArgumentError` for invalid options (unknown algorithm or implementation,
+  non-positive counts) and for list elements that are not `%Node{}` structs.
   """
-  @spec call([Node.t() | keyword()], keyword()) :: Ring.t()
-  def call(nodes, opts \\ []) do
+  @spec call([Node.t()], keyword()) :: Ring.t()
+  def call(nodes, opts \\ []) when is_list(opts) do
     config = HashConfig.new(opts)
-    implementation = get_implementation(opts)
+    implementation = get_implementation(Keyword.get(opts, :implementation))
+    nodes = Enum.map(nodes, &validate_node!/1)
 
     state = implementation.make(nodes, config)
     Ring.new(implementation, state, config)
@@ -27,10 +31,19 @@ defmodule ExRingRing.Application.UseCases.CreateRing do
     call(nodes, opts)
   end
 
-  defp get_implementation(opts) do
-    case Keyword.get(opts, :implementation) do
-      :dynamic -> Dynamic
-      _ -> Static
-    end
+  defp get_implementation(nil), do: Static
+  defp get_implementation(:static), do: Static
+  defp get_implementation(:dynamic), do: Dynamic
+
+  defp get_implementation(other) do
+    raise ArgumentError,
+          "unsupported implementation: #{inspect(other)}. Supported: :static, :dynamic"
+  end
+
+  defp validate_node!(%Node{} = node), do: node
+
+  defp validate_node!(other) do
+    raise ArgumentError,
+          "expected %ExRingRing.Domain.Entities.Node{} struct, got: #{inspect(other)}"
   end
 end

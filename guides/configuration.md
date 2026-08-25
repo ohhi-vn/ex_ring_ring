@@ -77,6 +77,10 @@ nodes = ExRingRing.list_to_nodes([
 ])
 ```
 
+Weights may be fractional. A positive weight always yields **at least one** virtual
+node, even when `round(virtual_node_count * weight)` would round down to zero — so
+every active node stays reachable. Zero (or smaller) weights make the node phantom.
+
 ### Phantom Nodes (Weight 0)
 
 A node with weight 0 exists in the ring but is invisible to `find_node/2` and `collect_nodes/3`. Useful for standby/failover members.
@@ -98,3 +102,22 @@ To promote a phantom to an active node, simply add it with a positive weight:
 ```elixir
 ring = ExRingRing.add_node(ring, ExRingRing.Domain.Entities.Node.make(:standby, "now_active", weight: 1))
 ```
+
+## Error Behavior
+
+Configuration errors are programmer errors and fail fast at ring creation with
+`ArgumentError`:
+
+| Situation | Result |
+|-----------|--------|
+| Unknown `:hash_algorithm` | raises `ArgumentError` |
+| Unknown `:implementation` | raises `ArgumentError` |
+| `:virtual_node_count` / `:max_hash_byte_size` not positive integers | raises `ArgumentError` |
+| Negative node weight | raises `ArgumentError` in `Node.make/3` |
+| Non-`%Node{}` term passed to `make/2` or `add_node(s)/2,3` | raises `ArgumentError` |
+| `find_node/2` on an empty or all-phantom ring | returns `:error` |
+| `collect_nodes/3` on an empty or all-phantom ring | returns `[]` |
+| `remove_node/2` for an absent key | no-op |
+
+Runtime lookups never raise: rings are immutable values, safe to share across
+processes without synchronization.

@@ -7,7 +7,7 @@ defmodule ExRingRing.Application.UseCases.RemoveNodes do
   @doc """
   Removes nodes from the ring by their keys. Accepts a single key or a list of keys.
   """
-  @spec execute(Ring.t(), [atom() | binary() | integer()] | atom() | binary() | integer()) :: Ring.t()
+  @spec execute(Ring.t(), [term()] | term()) :: Ring.t()
   def execute(ring, keys) when is_list(keys) do
     impl = Ring.get_implementation(ring)
     state = Ring.get_state(ring)

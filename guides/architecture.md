@@ -64,8 +64,15 @@ Concrete implementations of domain behaviours.
 
 All implementations live under `ExRingRing.Infrastructure.HashRing` and share a common **`Base`** module for state management (node tracking, hash calculation, phantom score).
 
-- **`Static`** — Uses a sorted tuple of virtual nodes. Fast O(log N) lookups, O(N log N) modifications.
+- **`Static`** — Uses a sorted tuple of virtual nodes. Fast O(log V) lower-bound binary-search lookups, O(N log N) modifications.
 - **`Dynamic`** — Uses a `:gb_trees` balanced tree. O(log N) modifications, slightly slower lookups.
+
+Both implementations share the same virtual node hashing scheme (`hash({sequence, key})`),
+which is what guarantees identical ownership across strategies — verified by parity tests
+against a reference model.
+
+Rings are immutable values: reads are lock-free and safe from any number of processes;
+writes return a new ring.
 
 ### Hash Algorithms
 

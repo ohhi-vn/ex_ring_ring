@@ -111,7 +111,27 @@ ring = ExRingRing.remove_nodes(ring, [:b, :c])
 ExRingRing.is_ring(ring)            # => true
 ExRingRing.get_node_count(ring)     # => 3
 ExRingRing.get_nodes(ring)          # => [%Node{...}, ...]
+ExRingRing.empty?(ring)             # => false
 ```
+
+## Error Handling
+
+Invalid configuration fails fast at creation time with `ArgumentError`:
+
+```elixir
+ExRingRing.make_from_keys([:a], hash_algorithm: :sha512)
+# ** (ArgumentError) Unsupported algorithm: sha512. Supported: [...]
+
+ExRingRing.make([:not_a_node])
+# ** (ArgumentError) expected %ExRingRing.Domain.Entities.Node{} struct, got: :not_a_node
+
+ExRingRing.make_from_keys([:a], implementation: :dynami)
+# ** (ArgumentError) unsupported implementation: :dynami. Supported: :static, :dynamic
+```
+
+Lookups never raise on missing data — an empty (or all-phantom) ring returns
+`:error` from `find_node/2` and `[]` from `collect_nodes/3`. Rings are immutable,
+so they can be shared across processes and read concurrently without locks.
 
 ## Complete Example
 

@@ -2,6 +2,8 @@
 
 ExRingRing provides two ring implementations: **Static** and **Dynamic**. They produce identical ring topologies (for the same nodes and configuration) but differ in their performance characteristics.
 
+Both are immutable values: a ring can be shared across processes and read concurrently without locks. Modifications return a new ring and never mutate the original.
+
 ## Comparison
 
 | Property | Static | Dynamic |
@@ -14,7 +16,9 @@ ExRingRing provides two ring implementations: **Static** and **Dynamic**. They p
 | **Choose when…** | Reads >> writes | Writes >> reads |
 
 > Both implementations produce identical results for `find_node` and `collect_nodes`
-> given the same nodes and configuration. The difference is only in performance.
+> given the same nodes and configuration — including hash collisions, where the
+> first virtual node (by hash, then sequence) wins. The difference is only in
+> performance.
 
 ## Choosing an Implementation
 
@@ -36,7 +40,8 @@ ring = ExRingRing.make(nodes, implementation: :static)
 - `make/2` sorts all virtual nodes into a flat tuple — O(N log N) where N = nodes × vnodes
 - `add_nodes/2` rebuilds the entire tuple — O(V log V) where V = total virtual nodes
 - `remove_nodes/2` filters the tuple — O(V)
-- `find_node/2` uses a binary-search-like jump across partitions — O(log V)
+- `find_node/2` uses a lower-bound binary search over the sorted tuple — O(log V) guaranteed,
+  independent of hash distribution
 
 ### Dynamic
 

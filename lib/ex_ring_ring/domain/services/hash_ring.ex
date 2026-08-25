@@ -8,9 +8,12 @@ defmodule ExRingRing.Domain.Services.HashRing do
   @type item :: term()
   @type fold_fun :: (ExRingRing.Domain.Entities.Node.t(), term() -> {boolean(), term()})
 
-  @callback make([ExRingRing.Domain.Entities.Node.t()], ExRingRing.Domain.ValueObjects.HashConfig.t()) :: term()
+  @callback make(
+              [ExRingRing.Domain.Entities.Node.t()],
+              ExRingRing.Domain.ValueObjects.HashConfig.t()
+            ) :: term()
   @callback add_nodes([ExRingRing.Domain.Entities.Node.t()], term()) :: term()
-  @callback remove_nodes([atom() | binary() | integer()], term()) :: term()
+  @callback remove_nodes([term()], term()) :: term()
   @callback get_nodes(term()) :: node_map()
   @callback fold(fold_fun(), item(), term(), term()) :: term()
   @callback get_non_phantom_node_count(term()) :: non_neg_integer()
