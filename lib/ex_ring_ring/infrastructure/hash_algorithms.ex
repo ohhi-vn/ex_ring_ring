@@ -15,7 +15,14 @@ defmodule ExRingRing.Infrastructure.HashAlgorithms do
   """
   @spec get_algorithm(atom()) :: module()
   def get_algorithm(algo) do
-    Map.fetch!(@algorithms, algo)
+    case Map.fetch(@algorithms, algo) do
+      {:ok, mod} ->
+        mod
+
+      :error ->
+        raise ArgumentError,
+              "Unsupported algorithm: #{inspect(algo)}. Supported: #{inspect(supported_algorithms())}"
+    end
   end
 
   @doc """

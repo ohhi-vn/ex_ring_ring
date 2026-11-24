@@ -1,89 +1,80 @@
 # Configuration
 
-## Overview
+Reference for ring options, hash algorithms, weights, phantom nodes, telemetry, and persistence.
 
-The hash ring behaviour is controlled through options passed to `make/2` and `make_from_keys/2`. All options are optional.
+## Options
+
+All options are optional and passed to `make/2` or `make_from_keys/2`:
 
 ```elixir
-# All defaults
-ring = ExRingRing.make(nodes)
+nodes = ExRingRing.list_to_nodes([:a, :b, :c])
 
-# Custom configuration
-ring = ExRingRing.make(nodes,
-  virtual_node_count: 512,
-  max_hash_byte_size: 8,
-  hash_algorithm: :sha256,
-  implementation: :dynamic
-)
+ring =
+  ExRingRing.make(nodes,
+    virtual_node_count: 512,
+    max_hash_byte_size: 8,
+    hash_algorithm: :sha256,
+    implementation: :dynamic
+  )
 ```
-
-## Options Reference
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `:virtual_node_count` | `pos_integer` | `256` | Virtual nodes per physical node |
-| `:max_hash_byte_size` | `pos_integer` | `4` | Significant bytes of hash value |
-| `:hash_algorithm` | `atom` | `:md5` | Hash function to use |
+| `:max_hash_byte_size` | `pos_integer` | `4` | Significant hash bytes used |
+| `:hash_algorithm` | `atom` | `:md5` | Hash function |
 | `:implementation` | `:static \| :dynamic` | `:static` | Ring data structure |
 
 ## Hash Algorithms
 
-| Algorithm | Byte Size | Performance | Use Case |
-|-----------|-----------|-------------|----------|
-| `:md5` | 16 | Fast | General purpose (default) |
-| `:sha` | 20 | Moderate | When larger hash space needed |
-| `:sha256` | 32 | Slowest | Maximum hash quality |
-| `:crc32` | 4 | Fastest | High throughput, small hash ok |
-| `:phash2` | 4 | Fastest | Erlang native, no binary conversion |
+| Algorithm | Byte Size | Use Case |
+|-----------|-----------|----------|
+| `:md5` | 16 | General purpose (default) |
+| `:sha` | 20 | Larger hash space |
+| `:sha256` | 32 | Maximum hash quality |
+| `:crc32` | 4 | High throughput |
+| `:phash2` | 4 | Erlang native, no binary conversion |
 
-The `max_hash_byte_size` option controls how many bytes of the hash are used. For example, with `:md5` (16 bytes) and `max_hash_byte_size: 4`, only the first 4 bytes are used. This is clamped to the algorithm's maximum.
+`max_hash_byte_size` is clamped to the algorithm's byte size:
 
 ```elixir
-# Uses all 32 bytes of SHA256
-ring = ExRingRing.make(nodes, hash_algorithm: :sha256, max_hash_byte_size: 32)
-
-# Fast CRC32 with minimal hash space
-ring = ExRingRing.make(nodes, hash_algorithm: :crc32)
+ring = ExRingRing.make_from_keys([:a], hash_algorithm: :sha256, max_hash_byte_size: 32)
+ring = ExRingRing.make_from_keys([:a], hash_algorithm: :crc32)
 ```
 
 ## Virtual Nodes
 
-Each physical node is represented by multiple virtual nodes spread around the ring. More virtual nodes = better distribution at the cost of memory.
+More virtual nodes improve distribution at the cost of memory:
 
 ```elixir
-# 128 virtual nodes per physical node (less memory, slightly less balanced)
-ring = ExRingRing.make(nodes, virtual_node_count: 128)
+low = ExRingRing.make_from_keys([:a, :b], virtual_node_count: 128)
+high = ExRingRing.make_from_keys([:a, :b], virtual_node_count: 1024)
 
-# 1024 virtual nodes (more balanced, more memory)
-ring = ExRingRing.make(nodes, virtual_node_count: 1024)
+ExRingRing.get_node_count(low) == ExRingRing.get_node_count(high)
+# => true (physical node count is unchanged)
 ```
 
 ## Node Weights
 
-Node weights scale the number of virtual nodes assigned to a node, giving it proportionally more hash space.
+Weights scale a node's virtual node count. Positive weights always get at least one virtual node, even fractions:
 
 ```elixir
-# 3-argument form: key, data, weight
-node = ExRingRing.Domain.Entities.Node.make(:big, "10x capacity", 10)
+weighted =
+  ExRingRing.list_to_nodes([
+    {:server_a, "10gb_ram", [weight: 2]},
+    {:server_b, "10gb_ram", [weight: 2]},
+    {:server_c, "4gb_ram", [weight: 1]}
+  ])
 
-# With keyword options: key, data, [weight: n]
-node = ExRingRing.Domain.Entities.Node.make(:small, "1x capacity", weight: 1)
-
-# Using list_to_nodes
-nodes = ExRingRing.list_to_nodes([
-  {:server_a, "10gb_ram", [weight: 2]},
-  {:server_b, "10gb_ram", [weight: 2]},
-  {:server_c, "4gb_ram",  [weight: 1]}
-])
+small = ExRingRing.Domain.Entities.Node.make(:tiny, "data", weight: 0.0001)
+ring = ExRingRing.make([small])
+ExRingRing.find_node(ring, "key")
+# => {:ok, %ExRingRing.Domain.Entities.Node{key: :tiny}}
 ```
 
-Weights may be fractional. A positive weight always yields **at least one** virtual
-node, even when `round(virtual_node_count * weight)` would round down to zero — so
-every active node stays reachable. Zero (or smaller) weights make the node phantom.
+### Phantom Nodes
 
-### Phantom Nodes (Weight 0)
-
-A node with weight 0 exists in the ring but is invisible to `find_node/2` and `collect_nodes/3`. Useful for standby/failover members.
+Weight `0` marks a standby node: counted, but never returned by lookups.
 
 ```elixir
 nodes = [
@@ -93,31 +84,66 @@ nodes = [
 
 ring = ExRingRing.make(nodes)
 
-ExRingRing.get_nodes(ring)        # => [%Node{key: :active}, %Node{key: :standby}]
-ExRingRing.get_node_count(ring)    # => 2
-ExRingRing.find_node(ring, "key")  # => {:ok, %Node{key: :active}}  (never :standby)
+ExRingRing.get_node_count(ring) # => 2
+ExRingRing.find_node(ring, "key") # never returns :standby
 ```
 
-To promote a phantom to an active node, simply add it with a positive weight:
+Promote a phantom by re-adding it with a positive weight:
+
 ```elixir
-ring = ExRingRing.add_node(ring, ExRingRing.Domain.Entities.Node.make(:standby, "now_active", weight: 1))
+ring =
+  ExRingRing.add_node(
+    ring,
+    ExRingRing.Domain.Entities.Node.make(:standby, "now_active", weight: 1)
+  )
 ```
 
 ## Error Behavior
 
-Configuration errors are programmer errors and fail fast at ring creation with
-`ArgumentError`:
-
 | Situation | Result |
 |-----------|--------|
-| Unknown `:hash_algorithm` | raises `ArgumentError` |
-| Unknown `:implementation` | raises `ArgumentError` |
-| `:virtual_node_count` / `:max_hash_byte_size` not positive integers | raises `ArgumentError` |
-| Negative node weight | raises `ArgumentError` in `Node.make/3` |
-| Non-`%Node{}` term passed to `make/2` or `add_node(s)/2,3` | raises `ArgumentError` |
-| `find_node/2` on an empty or all-phantom ring | returns `:error` |
-| `collect_nodes/3` on an empty or all-phantom ring | returns `[]` |
-| `remove_node/2` for an absent key | no-op |
+| Unknown `:hash_algorithm` / `:implementation` | raises `ArgumentError` |
+| Non-positive counts | raises `ArgumentError` |
+| Negative node weight | raises `ArgumentError` |
+| Non-`%Node{}` term passed to `make/2` | raises `ArgumentError` |
+| `find_node/2` on empty or all-phantom ring | returns `:error` |
+| `collect_nodes/3` on empty or all-phantom ring | returns `[]` |
+| `remove_node/2` for absent key | no-op |
 
-Runtime lookups never raise: rings are immutable values, safe to share across
-processes without synchronization.
+## Telemetry
+
+Events are emitted when the optional `:telemetry` dependency is available:
+
+- `[:ex_ring_ring, :make]`, `[:ex_ring_ring, :add_nodes]`, `[:ex_ring_ring, :remove_nodes]` — measurement `node_count`
+- `[:ex_ring_ring, :find_node]`, `[:ex_ring_ring, :collect_nodes]` — measurement `duration`
+
+Metadata includes `:implementation` and `:algorithm`:
+
+```elixir
+:telemetry.attach(
+  "my-handler",
+  [:ex_ring_ring, :find_node],
+  fn event, measurements, metadata, _config ->
+    IO.inspect({event, measurements, metadata})
+  end,
+  nil
+)
+```
+
+## Persistence
+
+Persistence is opt-in. See [Persistence](persistence.md) for the full guide; the shortest durable setup is:
+
+<!-- noverify -->
+```elixir
+path = Path.join(System.tmp_dir!(), "my_ring.er")
+ring = ExRingRing.make_from_keys([:a, :b, :c])
+:ok = ExRingRing.Persistence.File.save(ring, path)
+{:ok, ring} = ExRingRing.Persistence.File.load(path)
+```
+
+## Next Steps
+
+- [Getting Started](getting_started.md) — ring basics
+- [Implementation Strategies](implementation_strategies.md) — choose static or dynamic
+- [Persistence](persistence.md) — codec, file and ETS stores

@@ -1,70 +1,62 @@
 # Implementation Strategies
 
-ExRingRing provides two ring implementations: **Static** and **Dynamic**. They produce identical ring topologies (for the same nodes and configuration) but differ in their performance characteristics.
+ExRingRing offers two ring implementations. They produce identical topologies and lookup results for the same nodes and configuration; only performance characteristics differ. Rings are immutable values, safe to read concurrently without locks.
 
-Both are immutable values: a ring can be shared across processes and read concurrently without locks. Modifications return a new ring and never mutate the original.
+## Decision Table
 
-## Comparison
+| | `:static` (default) | `:dynamic` |
+|---|---|---|
+| Structure | Sorted tuple (+ per-node vnode cache) | `:gb_trees` tree |
+| Lookup | O(log V) binary search | O(log V) successor traversal |
+| Add node | O(K hash + V log V sort) — only changed nodes are re-hashed | O(log V) insert |
+| Remove node | O(V) filter | O(log V) delete |
+| Memory | Higher (tuple + cached vnode lists) | Higher (tree nodes + pointers) |
+| Choose when | Reads dominate | Writes dominate |
 
-| Property | Static | Dynamic |
-|----------|--------|---------|
-| **Data Structure** | Sorted tuple (array) | Balanced tree (`:gb_trees`) |
-| **Lookup** | O(log N) binary search | O(log N) tree traversal |
-| **Add Node** | O(N log N) — rebuilds vnodes | O(log N) — inserts vnodes |
-| **Remove Node** | O(N) — filters vnodes | O(log N) — deletes vnodes |
-| **Memory** | Lower — flat tuple | Higher — tree nodes + pointers |
-| **Choose when…** | Reads >> writes | Writes >> reads |
+Both handle hash collisions identically: the first virtual node by hash, then sequence, wins.
 
-> Both implementations produce identical results for `find_node` and `collect_nodes`
-> given the same nodes and configuration — including hash collisions, where the
-> first virtual node (by hash, then sequence) wins. The difference is only in
-> performance.
+## Static
 
-## Choosing an Implementation
-
-### Static (Default)
-
-Best for rings that change infrequently but are queried often.
+Best for stable membership and read-heavy workloads — service discovery, configuration rings.
 
 ```elixir
-# Explicit static (also the default)
-ring = ExRingRing.make(nodes, implementation: :static)
+ring = ExRingRing.make_from_keys([:a, :b, :c], implementation: :static)
 ```
 
-**Good for:**
-- Service discovery registries
-- Configuration distribution rings
-- Any ring with stable membership
-
-**Performance characteristics:**
-- `make/2` sorts all virtual nodes into a flat tuple — O(N log N) where N = nodes × vnodes
-- `add_nodes/2` rebuilds the entire tuple — O(V log V) where V = total virtual nodes
+- `make/2` sorts all virtual nodes into a tuple — O(V log V)
+- `add_nodes/2` hashes only the changed nodes, reuses cached vnode lists for the rest, then re-sorts the tuple — O(K hash + V log V)
 - `remove_nodes/2` filters the tuple — O(V)
-- `find_node/2` uses a lower-bound binary search over the sorted tuple — O(log V) guaranteed,
-  independent of hash distribution
+- `find_node/2` uses lower-bound binary search — O(log V)
 
-### Dynamic
+The per-node vnode cache duplicates the vnode structs held in the tuple, so static uses more memory than a bare tuple; in exchange, repeated membership changes avoid re-hashing unchanged nodes.
 
-Best for rings with frequent membership changes.
+### Measured performance (1–5 nodes, default 256 vnodes/node)
+
+| Operation (5 nodes) | Static | Dynamic |
+|---|---:|---:|
+| `find_node/2` | ~0.65 µs | ~0.85 µs |
+| `collect_nodes/3` | ~0.80 µs | ~1.20 µs |
+| `add_node/2` | ~359 µs | ~147 µs |
+
+Static is consistently faster for reads. Writes are cheaper than before (the 5-node `add_node/2` cost fell from ~876 µs to ~359 µs after caching), but dynamic still wins on pure update throughput because it inserts only affected vnodes instead of re-sorting the tuple. Run `mix bench.scale` to reproduce on your hardware.
+
+For a more realistic comparison, `mix bench.mixed` runs a deterministic 60% read / 40% write workload over 100,000 distinct item keys, and `mix bench.sync` measures add/remove latency with and without file persistence. See [Benchmarks](../bench/README.md) for details.
+
+## Dynamic
+
+Best for frequently changing membership — ephemeral nodes, auto-scaling pools.
 
 ```elixir
-ring = ExRingRing.make(nodes, implementation: :dynamic)
+ring = ExRingRing.make_from_keys([:a, :b, :c], implementation: :dynamic)
 ```
 
-**Good for:**
-- Ephemeral nodes that join/leave frequently
-- Auto-scaling node pools
-- Real-time clustering
+- `make/2` inserts virtual nodes into the tree — O(V log V)
+- `add_node/2` inserts only new virtual nodes — O(log V)
+- `remove_node/2` removes only affected virtual nodes — O(log V)
 
-**Performance characteristics:**
-- `make/2` inserts each virtual node into the tree — O(V log V)
-- `add_node/2` inserts only new virtual nodes — O(log V) per insertion
-- `remove_node/2` removes only affected virtual nodes — O(log V) per deletion
-- `find_node/2` uses tree iterator and successor traversal — O(log V)
+## Verifying Parity
 
-## Verifying Equivalence
-
-Both implementations produce the same lookup results:
+The same operations on both implementations yield the same owners:
 
 ```elixir
 nodes = ExRingRing.list_to_nodes([:a, :b, :c, :d, :e])
@@ -72,11 +64,17 @@ nodes = ExRingRing.list_to_nodes([:a, :b, :c, :d, :e])
 static_ring = ExRingRing.make(nodes, implementation: :static)
 dynamic_ring = ExRingRing.make(nodes, implementation: :dynamic)
 
-items = Enum.map(1..100, &"item_#{&1}")
-
-Enum.each(items, fn item ->
-  {:ok, s_node} = ExRingRing.find_node(static_ring, item)
-  {:ok, d_node} = ExRingRing.find_node(dynamic_ring, item)
-  assert s_node.key == d_node.key
+[static_ring, dynamic_ring]
+|> Enum.map(fn ring ->
+  Enum.map(1..100, &"item_#{&1}")
+  |> Enum.map(fn item -> {:ok, node} = ExRingRing.find_node(ring, item); node.key end)
 end)
+|> then(fn [static_keys, dynamic_keys] -> static_keys == dynamic_keys end)
+# => true
 ```
+
+## Next Steps
+
+- [Configuration](configuration.md) — virtual node count and other options
+- [Getting Started](getting_started.md) — ring basics
+- [Architecture](architecture.md) — how implementations plug into the domain layer

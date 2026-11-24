@@ -86,6 +86,21 @@ writes return a new ring.
 
 The `HashAlgorithms` registry module resolves algorithm names to their implementations.
 
+## Persistence Layer
+
+Sitting alongside the infrastructure layer, `ExRingRing.Persistence` provides
+optional durability and cross-process sharing without changing the immutable
+value model:
+
+- **`Persistence.Codec`** — versioned `term_to_binary` envelope with safe decoding.
+- **`Persistence.File`** — atomic file save/load (`save/3`, `load/2` and bang variants).
+- **`Persistence.Ets` / `Persistence.EtsStore`** — public ETS table owned by a GenServer for lock-free reads and serialized mutations.
+- **`Persistence.Store`** — behaviour for pluggable backends.
+- **`RingServer`** — with `persist_path`, loads from disk on startup and saves on every mutation; `persist_async` opts into asynchronous saves.
+
+Persistence is opt-in; all existing APIs behave identically when no persistence
+options are supplied.
+
 ## Data Flow
 
 ```

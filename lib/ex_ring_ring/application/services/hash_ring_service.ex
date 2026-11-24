@@ -13,13 +13,16 @@ defmodule ExRingRing.Application.Services.HashRingService do
   }
 
   alias ExRingRing.Domain.Entities.{Node, Ring}
+  alias ExRingRing.Telemetry
 
   @doc """
   Creates a new hash ring.
   """
   @spec create_ring([Node.t()], keyword()) :: Ring.t()
   def create_ring(nodes, opts \\ []) do
-    CreateRing.call(nodes, opts)
+    ring = CreateRing.call(nodes, opts)
+    emit_make(ring)
+    ring
   end
 
   @doc """
@@ -27,7 +30,9 @@ defmodule ExRingRing.Application.Services.HashRingService do
   """
   @spec create_ring_from_keys([term()], keyword()) :: Ring.t()
   def create_ring_from_keys(keys, opts \\ []) do
-    CreateRing.call_from_keys(keys, opts)
+    ring = CreateRing.call_from_keys(keys, opts)
+    emit_make(ring)
+    ring
   end
 
   @doc """
@@ -35,7 +40,15 @@ defmodule ExRingRing.Application.Services.HashRingService do
   """
   @spec add_nodes(Ring.t(), [Node.t()]) :: Ring.t()
   def add_nodes(ring, nodes) do
-    AddNodes.execute(ring, nodes)
+    new_ring = AddNodes.execute(ring, nodes)
+
+    Telemetry.emit(
+      [:ex_ring_ring, :add_nodes],
+      %{node_count: get_node_count(new_ring)},
+      metadata(ring, new_ring)
+    )
+
+    new_ring
   end
 
   @doc """
@@ -43,7 +56,7 @@ defmodule ExRingRing.Application.Services.HashRingService do
   """
   @spec add_node(Ring.t(), Node.t()) :: Ring.t()
   def add_node(ring, node) do
-    AddNodes.execute(ring, node)
+    add_nodes(ring, [node])
   end
 
   @doc """
@@ -51,7 +64,15 @@ defmodule ExRingRing.Application.Services.HashRingService do
   """
   @spec remove_nodes(Ring.t(), [term()]) :: Ring.t()
   def remove_nodes(ring, keys) do
-    RemoveNodes.execute(ring, keys)
+    new_ring = RemoveNodes.execute(ring, keys)
+
+    Telemetry.emit(
+      [:ex_ring_ring, :remove_nodes],
+      %{node_count: get_node_count(new_ring)},
+      metadata(ring, new_ring)
+    )
+
+    new_ring
   end
 
   @doc """
@@ -59,7 +80,7 @@ defmodule ExRingRing.Application.Services.HashRingService do
   """
   @spec remove_node(Ring.t(), term()) :: Ring.t()
   def remove_node(ring, key) do
-    RemoveNodes.execute(ring, key)
+    remove_nodes(ring, [key])
   end
 
   @doc """
@@ -67,7 +88,9 @@ defmodule ExRingRing.Application.Services.HashRingService do
   """
   @spec find_node(Ring.t(), term()) :: {:ok, Node.t()} | :error
   def find_node(ring, item) do
-    FindNode.execute(ring, item)
+    Telemetry.span([:ex_ring_ring, :find_node], metadata_for(ring), fn ->
+      FindNode.execute(ring, item)
+    end)
   end
 
   @doc """
@@ -75,7 +98,9 @@ defmodule ExRingRing.Application.Services.HashRingService do
   """
   @spec collect_nodes(Ring.t(), term(), non_neg_integer()) :: [Node.t()]
   def collect_nodes(ring, item, count) do
-    CollectNodes.execute(ring, item, count)
+    Telemetry.span([:ex_ring_ring, :collect_nodes], metadata_for(ring), fn ->
+      CollectNodes.execute(ring, item, count)
+    end)
   end
 
   @doc """
@@ -104,4 +129,22 @@ defmodule ExRingRing.Application.Services.HashRingService do
   def empty?(ring) do
     get_node_count(ring) == 0
   end
+
+  defp emit_make(ring) do
+    Telemetry.emit(
+      [:ex_ring_ring, :make],
+      %{node_count: get_node_count(ring)},
+      metadata_for(ring)
+    )
+  end
+
+  defp metadata_for(ring) do
+    %{
+      implementation: Ring.get_implementation(ring),
+      algorithm:
+        Ring.get_config(ring) |> ExRingRing.Domain.ValueObjects.HashConfig.get_algorithm()
+    }
+  end
+
+  defp metadata(_old_ring, new_ring), do: metadata_for(new_ring)
 end

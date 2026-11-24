@@ -26,7 +26,7 @@ defmodule ExRingRing.Infrastructure.HashAlgorithmsTest do
   end
 
   test "get_algorithm/1 raises on unknown algorithm" do
-    assert_raise KeyError, fn -> HashAlgorithms.get_algorithm(:nope) end
+    assert_raise ArgumentError, fn -> HashAlgorithms.get_algorithm(:nope) end
   end
 
   test "hash/2 is deterministic and non-negative for every algorithm" do

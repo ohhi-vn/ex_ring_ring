@@ -25,7 +25,7 @@ defmodule ExRingRing.Infrastructure.HashRing.Dynamic do
     vnodes = :gb_trees.empty()
 
     state = %{vnodes: vnodes, base: base}
-    Enum.reduce(nodes, state, &add_node/2)
+    nodes |> Enum.sort_by(&Node.get_key/1) |> Enum.reduce(state, &add_node/2)
   end
 
   @doc """
@@ -108,7 +108,7 @@ defmodule ExRingRing.Infrastructure.HashRing.Dynamic do
       |> Base.create_virtual_nodes(old_count, vnode_count, base)
       |> insert_vnodes(vnodes)
     else
-      remove_virtual_nodes(Node.get_key(node), vnodes, vnode_count, base)
+      remove_virtual_nodes(Node.get_key(node), vnodes, vnode_count, old_count, base)
     end
   end
 
@@ -119,8 +119,11 @@ defmodule ExRingRing.Infrastructure.HashRing.Dynamic do
   end
 
   defp remove_node(key, state) do
-    vnodes = remove_virtual_nodes(key, state.vnodes, 0, state.base)
-    base = Base.remove_node(key, state.base)
+    base = state.base
+    old_node = Map.get(base.nodes, key)
+    old_count = if old_node, do: Base.calc_virtual_node_count(old_node, base), else: 0
+    vnodes = remove_virtual_nodes(key, state.vnodes, 0, old_count, base)
+    base = Base.remove_node(key, base)
     %{state | vnodes: vnodes, base: base}
   end
 
@@ -162,17 +165,21 @@ defmodule ExRingRing.Infrastructure.HashRing.Dynamic do
     end
   end
 
-  defp remove_virtual_nodes(key, vnodes, seq, base) do
+  defp remove_virtual_nodes(_key, vnodes, start, end_seq, _base) when start >= end_seq do
+    vnodes
+  end
+
+  defp remove_virtual_nodes(key, vnodes, seq, end_seq, base) do
     hash = Base.hash({seq, key}, base)
     vnode_key = {hash, seq, key}
 
-    case :gb_trees.lookup(vnode_key, vnodes) do
-      :none ->
-        vnodes
+    vnodes =
+      case :gb_trees.lookup(vnode_key, vnodes) do
+        {:value, _} -> :gb_trees.delete(vnode_key, vnodes)
+        :none -> vnodes
+      end
 
-      {:value, _} ->
-        remove_virtual_nodes(key, :gb_trees.delete(vnode_key, vnodes), seq + 1, base)
-    end
+    remove_virtual_nodes(key, vnodes, seq + 1, end_seq, base)
   end
 
   defp vnode_to_key(vnode) do

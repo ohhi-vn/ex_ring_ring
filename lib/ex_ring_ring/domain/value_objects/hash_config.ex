@@ -25,7 +25,9 @@ defmodule ExRingRing.Domain.ValueObjects.HashConfig do
   `:algorithm` as an alias. Raises `ArgumentError` on invalid values.
   """
   @spec new(keyword()) :: t()
-  def new(opts \\ []) do
+  def new(opts \\ [])
+
+  def new(opts) when is_list(opts) do
     algorithm = resolve_algorithm(opts)
     virtual_node_count = Keyword.get(opts, :virtual_node_count, @default_virtual_node_count)
     max_hash_byte_size = Keyword.get(opts, :max_hash_byte_size, @default_max_hash_byte_size)
@@ -44,6 +46,10 @@ defmodule ExRingRing.Domain.ValueObjects.HashConfig do
       max_hash_byte_size: actual_max_byte_size,
       hash_mask: hash_mask
     }
+  end
+
+  def new(opts) do
+    raise ArgumentError, "opts must be a keyword list, got: #{inspect(opts)}"
   end
 
   @doc """

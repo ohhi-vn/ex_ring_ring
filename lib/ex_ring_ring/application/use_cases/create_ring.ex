@@ -13,13 +13,19 @@ defmodule ExRingRing.Application.UseCases.CreateRing do
   non-positive counts) and for list elements that are not `%Node{}` structs.
   """
   @spec call([Node.t()], keyword()) :: Ring.t()
-  def call(nodes, opts \\ []) when is_list(opts) do
+  def call(nodes, opts \\ [])
+
+  def call(nodes, opts) when is_list(opts) do
     config = HashConfig.new(opts)
     implementation = get_implementation(Keyword.get(opts, :implementation))
     nodes = Enum.map(nodes, &validate_node!/1)
 
     state = implementation.make(nodes, config)
     Ring.new(implementation, state, config)
+  end
+
+  def call(_nodes, opts) do
+    raise ArgumentError, "opts must be a keyword list, got: #{inspect(opts)}"
   end
 
   @doc """

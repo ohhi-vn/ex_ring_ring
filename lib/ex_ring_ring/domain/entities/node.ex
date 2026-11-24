@@ -39,9 +39,13 @@ defmodule ExRingRing.Domain.Entities.Node do
   end
 
   @spec make(term(), term(), keyword()) :: t()
-  def make(key, data, opts) do
+  def make(key, data, opts) when is_list(opts) do
     weight = Keyword.get(opts, :weight, 1)
     make(key, data, weight)
+  end
+
+  def make(_key, _data, opts) do
+    raise ArgumentError, "opts must be a keyword list, got: #{inspect(opts)}"
   end
 
   @doc """

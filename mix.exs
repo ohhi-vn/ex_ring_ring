@@ -4,7 +4,7 @@ defmodule ExRingRing.MixProject do
   def project do
     [
       app: :ex_ring_ring,
-      version: "0.2.0",
+      version: "0.3.0",
       elixir: "~> 1.17",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -61,7 +61,8 @@ defmodule ExRingRing.MixProject do
         "guides/getting_started.md",
         "guides/architecture.md",
         "guides/configuration.md",
-        "guides/implementation_strategies.md"
+        "guides/implementation_strategies.md",
+        "guides/persistence.md"
       ],
       groups_for_modules: [
         Core: [
@@ -105,7 +106,9 @@ defmodule ExRingRing.MixProject do
       {:ex_doc, "~> 0.30", only: :dev, runtime: false},
       {:ex_check, "~> 0.9", only: [:test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
-      {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
+      {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
+      {:benchee, "~> 1.3", only: :dev},
+      {:telemetry, "~> 1.2", optional: true}
     ]
   end
 
@@ -118,7 +121,13 @@ defmodule ExRingRing.MixProject do
       # Code Quality
       quality: ["format --check-formatted", "credo --strict", "dialyzer"],
       # Coverage
-      cover: ["test --cover"]
+      cover: ["test --cover"],
+      # Benchmarks
+      bench: ["run bench/benchmarks.exs"],
+      "bench.persistence": ["run bench/persistence.exs"],
+      "bench.scale": ["run bench/scale.exs"],
+      "bench.mixed": ["run bench/mixed.exs"],
+      "bench.sync": ["run bench/sync.exs"]
     ]
   end
 end

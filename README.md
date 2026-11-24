@@ -4,17 +4,17 @@ A consistent hash ring implementation in Elixir with Clean Architecture.
 
 > ⚠️ **EXPERIMENTAL / UNDER ACTIVE DEVELOPMENT** ⚠️
 >
-> It is currently in early development and **NOT READY FOR PRODUCTION USE**.
+> Early development — **not ready for production use**.
 
 ## Features
 
-- Consistent hashing for distributed systems
-- Virtual nodes for balanced key distribution
-- Node weights for weighted distribution
-- Phantom nodes (weight 0) for standby members
-- Multiple hash algorithms: MD5, SHA, SHA256, CRC32, phash2
-- Two implementation strategies: Static (fast reads) and Dynamic (fast writes)
-- Minimal redistribution when nodes join or leave
+- Consistent hashing with virtual nodes for balanced key distribution
+- Weighted nodes and zero-weight phantom (standby) nodes
+- Hash algorithms: MD5, SHA, SHA256, CRC32, phash2
+- Two strategies: `:static` (fast reads) and `:dynamic` (fast writes)
+- Immutable rings — lock-free concurrent reads
+- Optional supervised `RingServer` with health checks and durable persistence
+- Optional BEAM cluster membership and telemetry events
 
 ## Installation
 
@@ -29,28 +29,22 @@ end
 ## Quick Start
 
 ```elixir
-# Create nodes and a ring
-nodes = ExRingRing.list_to_nodes([:a, :b, :c, :d, :e])
-ring = ExRingRing.make(nodes)
+ring = ExRingRing.make_from_keys([:cache_a, :cache_b, :cache_c])
 
-# Find which node owns an item
-{:ok, node} = ExRingRing.find_node(ring, "my_key")
-node.key  # => :a (deterministic)
+{:ok, node} = ExRingRing.find_node(ring, "session_42")
+node.key  # => the node owning this key (deterministic for a given ring)
 
-# Collect N nodes for replication
-nodes = ExRingRing.collect_nodes(ring, "my_key", 3)
-
-# Add and remove nodes at runtime
-ring = ExRingRing.add_node(ring, ExRingRing.Domain.Entities.Node.make(:f))
-ring = ExRingRing.remove_node(ring, :c)
+[primary | replicas] = ExRingRing.collect_nodes(ring, "session_42", 3)
 ```
 
 ## Guides
 
-- [Getting Started](guides/getting_started.md) — Installation, basic usage, examples
-- [Architecture](guides/architecture.md) — Clean Architecture layers, module design
-- [Configuration](guides/configuration.md) — Hash algorithms, virtual nodes, weights
-- [Implementation Strategies](guides/implementation_strategies.md) — Static vs Dynamic trade-offs
+1. [Getting Started](guides/getting_started.md) — create rings, find and replicate keys, change membership
+2. [Configuration](guides/configuration.md) — options, algorithms, weights, phantoms, telemetry
+3. [Implementation Strategies](guides/implementation_strategies.md) — static vs dynamic, parity
+4. [Persistence](guides/persistence.md) — codec, file and ETS stores, durable `RingServer`
+
+See [Architecture](guides/architecture.md) for the internal layer design.
 
 ## License
 

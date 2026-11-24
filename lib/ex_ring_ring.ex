@@ -99,6 +99,13 @@ defmodule ExRingRing do
 
   @doc """
   Adds a single node to the ring.
+
+  ## Examples
+
+      iex> ring = ExRingRing.make_from_keys([:a])
+      iex> ring = ExRingRing.add_node(ring, ExRingRing.Domain.Entities.Node.make(:b))
+      iex> ExRingRing.get_node_count(ring)
+      2
   """
   @spec add_node(Ring.t(), Node.t()) :: Ring.t()
   def add_node(ring, node) do
@@ -115,6 +122,13 @@ defmodule ExRingRing do
 
   @doc """
   Removes a single node from the ring.
+
+  ## Examples
+
+      iex> ring = ExRingRing.make_from_keys([:a, :b])
+      iex> ring = ExRingRing.remove_node(ring, :a)
+      iex> ExRingRing.get_node_count(ring)
+      1
   """
   @spec remove_node(Ring.t(), term()) :: Ring.t()
   def remove_node(ring, key) do
@@ -149,6 +163,14 @@ defmodule ExRingRing do
   Finds the node responsible for the given item.
 
   Returns `{:ok, node}` or `:error` if the ring is empty.
+
+  ## Examples
+
+      iex> ring = ExRingRing.make_from_keys([:a, :b])
+      iex> match?({:ok, %ExRingRing.Domain.Entities.Node{}}, ExRingRing.find_node(ring, "item"))
+      true
+      iex> ExRingRing.find_node(ExRingRing.make([]), "item")
+      :error
   """
   @spec find_node(Ring.t(), term()) :: {:ok, Node.t()} | :error
   def find_node(ring, item) do
@@ -159,6 +181,14 @@ defmodule ExRingRing do
   Collects N nodes for the given item in order of priority.
 
   Useful for replication - the first node is primary, subsequent nodes are replicas.
+
+  ## Examples
+
+      iex> ring = ExRingRing.make_from_keys([:a, :b, :c])
+      iex> ExRingRing.collect_nodes(ring, "item", 2) |> length()
+      2
+      iex> ExRingRing.collect_nodes(ring, "item", 10) |> length()
+      3
   """
   @spec collect_nodes(Ring.t(), term(), non_neg_integer()) :: [Node.t()]
   def collect_nodes(ring, item, count) do

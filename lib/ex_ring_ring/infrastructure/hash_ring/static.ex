@@ -13,7 +13,8 @@ defmodule ExRingRing.Infrastructure.HashRing.Static do
 
   @type state :: %{
           vnodes: tuple(),
-          base: Base.state()
+          base: Base.state(),
+          vnodes_by_key: %{term() => [VirtualNode.t()]}
         }
 
   @doc """
@@ -22,12 +23,12 @@ defmodule ExRingRing.Infrastructure.HashRing.Static do
   @spec make([Node.t()], HashConfig.t()) :: state()
   def make(nodes, config) do
     base = Base.make_base_state(config)
-    base = Enum.reduce(nodes, base, &Base.add_node/2)
+    base = nodes |> Enum.sort_by(&Node.get_key/1) |> Enum.reduce(base, &Base.add_node/2)
 
-    vnodes = build_vnodes(base)
-    vnodes = List.to_tuple(vnodes)
+    vnodes_by_key = build_cache(base)
+    vnodes = tuple_from_cache(vnodes_by_key)
 
-    %{vnodes: vnodes, base: base}
+    %{vnodes: vnodes, base: base, vnodes_by_key: vnodes_by_key}
   end
 
   @doc """
@@ -36,8 +37,13 @@ defmodule ExRingRing.Infrastructure.HashRing.Static do
   @spec add_nodes([Node.t()], state()) :: state()
   def add_nodes(nodes, state) do
     base = Enum.reduce(nodes, state.base, &Base.add_node/2)
-    vnodes = build_vnodes(base)
-    %{state | vnodes: List.to_tuple(vnodes), base: base}
+
+    vnodes_by_key =
+      Enum.reduce(nodes, state.vnodes_by_key, fn node, cache ->
+        Map.put(cache, Node.get_key(node), vnodes_for(node, base))
+      end)
+
+    %{state | vnodes: tuple_from_cache(vnodes_by_key), base: base, vnodes_by_key: vnodes_by_key}
   end
 
   @doc """
@@ -46,8 +52,12 @@ defmodule ExRingRing.Infrastructure.HashRing.Static do
   @spec remove_nodes([atom() | binary() | integer()], state()) :: state()
   def remove_nodes(keys, state) do
     base = Enum.reduce(keys, state.base, &Base.remove_node/2)
+
+    vnodes_by_key =
+      Enum.reduce(keys, state.vnodes_by_key, fn key, cache -> Map.delete(cache, key) end)
+
     vnodes = filter_vnodes(state.vnodes, keys)
-    %{state | vnodes: vnodes, base: base}
+    %{state | vnodes: vnodes, base: base, vnodes_by_key: vnodes_by_key}
   end
 
   @doc """
@@ -90,14 +100,21 @@ defmodule ExRingRing.Infrastructure.HashRing.Static do
 
   # Private functions
 
-  defp build_vnodes(base) do
-    nodes = Map.values(base.nodes)
+  defp build_cache(base) do
+    Map.new(base.nodes, fn {key, node} -> {key, vnodes_for(node, base)} end)
+  end
 
-    Enum.flat_map(nodes, fn node ->
-      vnode_count = Base.calc_virtual_node_count(node, base)
-      Base.create_virtual_nodes(node, 0, vnode_count, base)
-    end)
+  defp vnodes_for(node, base) do
+    vnode_count = Base.calc_virtual_node_count(node, base)
+    Base.create_virtual_nodes(node, 0, vnode_count, base)
+  end
+
+  defp tuple_from_cache(vnodes_by_key) do
+    vnodes_by_key
+    |> Map.values()
+    |> List.flatten()
     |> Enum.sort_by(&{&1.hash, &1.sequence})
+    |> List.to_tuple()
   end
 
   defp filter_vnodes(vnodes, keys) do
